@@ -47,9 +47,9 @@ body {
 .manor-shell {
   height: 100%;
   display: grid;
-  grid-template-rows: 64px 1fr;
-  padding: 12px 16px 14px;
-  gap: 12px;
+  grid-template-rows: auto 1fr;
+  padding: 10px 16px 12px;
+  gap: 10px;
   max-width: 1360px;
   margin: 0 auto;
   position: relative;
@@ -59,14 +59,49 @@ body {
 
 .clock-bar {
   display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 14px;
+  flex-direction: column;
+  gap: 6px;
   background: linear-gradient(180deg, #211a29 0%, #16121d 100%);
   border: 1px solid var(--border-brass);
   border-radius: 12px;
-  padding: 8px 14px;
+  padding: 8px 14px 7px;
   box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45), inset 0 1px 0 rgba(244, 189, 92, 0.22);
+}
+
+.clock-bar-main {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+}
+
+.clock-twist {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding-top: 5px;
+  border-top: 1px solid rgba(244, 189, 92, 0.16);
+}
+
+.twist-label {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: 800;
+  letter-spacing: 0.1em;
+  color: #ffd7dc;
+  background: var(--crimson-bg);
+  border: 1px solid rgba(232, 59, 73, 0.65);
+  border-radius: 5px;
+  padding: 2px 7px;
+  line-height: 1.1;
+}
+
+.twist-copy {
+  font-family: var(--font-serif);
+  font-size: 14px;
+  font-style: italic;
+  color: var(--gold-bright);
+  letter-spacing: 0.02em;
 }
 
 .brand-cluster {
@@ -789,11 +824,12 @@ body {
   content: '';
   position: absolute;
   inset: 4px;
+  z-index: 1;
   background: linear-gradient(
     -28deg,
     transparent 45%,
-    rgba(255, 110, 125, 0.72) 48%,
-    rgba(255, 110, 125, 0.72) 52%,
+    rgba(255, 110, 125, 0.6) 48%,
+    rgba(255, 110, 125, 0.6) 52%,
     transparent 55%
   );
   pointer-events: none;
@@ -806,16 +842,30 @@ body {
   box-shadow: 0 0 10px rgba(232, 59, 73, 0.25), 0 3px 0 #18060a;
 }
 
+.key-scar-active .key-char,
+.key-scar-past .key-char {
+  position: relative;
+  z-index: 2;
+  transform: translateY(-9px);
+  font-size: 19px;
+  line-height: 1;
+}
+
 .key-scar-tag {
   position: absolute;
-  top: 2px;
+  left: 4px;
   right: 4px;
-  font-size: 9px;
+  bottom: 3px;
+  z-index: 2;
+  font-size: 12px;
   font-weight: 800;
-  color: #ffd3d8;
-  background: rgba(15, 4, 8, 0.75);
-  padding: 1px 3px;
-  border-radius: 3px;
+  letter-spacing: 0.04em;
+  text-align: center;
+  color: #fff2f4;
+  background: rgba(16, 4, 8, 0.88);
+  border: 1px solid rgba(255, 130, 144, 0.55);
+  padding: 2px 3px;
+  border-radius: 4px;
   line-height: 1;
 }
 

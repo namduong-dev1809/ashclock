@@ -432,24 +432,30 @@ export function renderApp(rootEl, snap, audioMuted) {
   rootEl.innerHTML = `
     <div class="manor-shell screen-${snap.screen}">
       <header class="clock-bar">
-        <div class="brand-cluster">
-          ${renderClockCrestSvg()}
-          <div class="brand-text">
-            <span class="brand-title">${GAME_TITLE}</span>
-            <span class="brand-seed">${escapeHtml(snap.seedLabel)}</span>
+        <div class="clock-bar-main">
+          <div class="brand-cluster">
+            ${renderClockCrestSvg()}
+            <div class="brand-text">
+              <span class="brand-title">${GAME_TITLE}</span>
+              <span class="brand-seed">${escapeHtml(snap.seedLabel)}</span>
+            </div>
+            <div class="loop-pill">LOOP <strong>${snap.loop}</strong></div>
           </div>
-          <div class="loop-pill">LOOP <strong>${snap.loop}</strong></div>
+
+          <nav class="hour-track" aria-label="Night vigil hours">
+            ${renderHourTracker(snap)}
+          </nav>
+
+          <div class="utility-cluster">
+            <button type="button" class="util-btn" data-action="open-rules" title="Rules & Controls (Esc)">RULES</button>
+            <button type="button" class="util-btn" data-action="replay-seed" title="Restart current seed">RESTART</button>
+            <button type="button" class="util-btn" data-action="random-seed" title="Start a new random seed">NEW SEED</button>
+            <button type="button" class="util-btn" data-action="toggle-mute" title="Toggle sound">${audioMuted ? 'MUTED' : 'SOUND'}</button>
+          </div>
         </div>
-
-        <nav class="hour-track" aria-label="Night vigil hours">
-          ${renderHourTracker(snap)}
-        </nav>
-
-        <div class="utility-cluster">
-          <button type="button" class="util-btn" data-action="open-rules" title="Rules & Controls (Esc)">RULES</button>
-          <button type="button" class="util-btn" data-action="replay-seed" title="Restart current seed">RESTART</button>
-          <button type="button" class="util-btn" data-action="random-seed" title="Start a new random seed">NEW SEED</button>
-          <button type="button" class="util-btn" data-action="toggle-mute" title="Toggle sound">${audioMuted ? 'MUTED' : 'SOUND'}</button>
+        <div class="clock-twist">
+          <span class="twist-label">TWIST</span>
+          <span class="twist-copy">Die by a cursed letter, wake at the last bell, remember it.</span>
         </div>
       </header>
 
