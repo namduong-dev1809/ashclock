@@ -8,6 +8,8 @@ export const MAX_TRIES_PER_HOUR = 5;
 export const MAX_MISTAKES_PER_HOUR = MAX_TRIES_PER_HOUR - WORDS_PER_HOUR;
 export const MIN_WORD_LEN = 3;
 export const MAX_WORD_LEN = 12;
+export const PAR_LOOPS = 3;
+export const PAR_SHATTERED = 2;
 
 export const KEYBOARD_ROWS = [
   ['Q', 'W', 'E', 'R', 'T', 'Y', 'U', 'I', 'O', 'P'],
@@ -35,7 +37,7 @@ export const VIGIL_HOURS = [
     guest: 'Lord Vance',
     role: 'Alchemist',
     curseCount: 1,
-    checkpointAfter: true,
+    checkpointAfter: false,
     portrait: 'vance',
   },
   {

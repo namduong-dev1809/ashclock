@@ -13,6 +13,10 @@ export function getDictionarySize() {
   return WORD_SET.size;
 }
 
+export function getWordList() {
+  return WORD_LIST;
+}
+
 export function hasAnyLetter(word, letters) {
   for (let i = 0; i < letters.length; i += 1) {
     if (word.includes(letters[i])) return letters[i];

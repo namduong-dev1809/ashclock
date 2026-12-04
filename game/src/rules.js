@@ -175,3 +175,28 @@ export function buildRulePool() {
 }
 
 export const RULE_POOL = buildRulePool();
+
+export const RULE_FAMILIES = [
+  { id: 'has', name: 'ANCHOR LETTER', example: '6+ LETTERS · HAS R', count: RULE_POOL.filter((r) => r.id.includes('_has_')).length },
+  { id: 'starts', name: 'PREFIX SEAL', example: 'STARTS WITH M · 5+', count: RULE_POOL.filter((r) => r.id.includes('_starts_')).length },
+  { id: 'ends', name: 'SUFFIX SEAL', example: 'ENDS IN D · 5+', count: RULE_POOL.filter((r) => r.id.includes('_ends_')).length },
+  { id: 'pattern', name: 'PATTERN VOW', example: 'DOUBLE · ISOGRAM · 3+ VOWELS', count: RULE_POOL.filter((r) => !r.requiredLetter).length },
+];
+
+export function evaluateEchoLink(word, prevWord, omenLetters = []) {
+  const prevLast = prevWord ? prevWord[prevWord.length - 1] : null;
+  const chained = Boolean(prevLast && word[0] === prevLast);
+  const testedOmen = omenLetters.filter((ch) => word.includes(ch));
+  const ok = chained || testedOmen.length > 0;
+  return {
+    ok,
+    chained,
+    prevLast,
+    testedOmen,
+    reason: ok
+      ? ''
+      : prevLast
+        ? `Echo Link: start with ${prevLast.toUpperCase()} or test 1+ Omen letter`
+        : 'Echo Link: test 1+ Omen letter',
+  };
+}

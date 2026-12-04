@@ -1,11 +1,12 @@
-// Deterministic PRNG and solvable night generator for ASHCLOCK seeds.
+// Deterministic PRNG and globally solvable night generator for ASHCLOCK seeds.
 import { VIGIL_HOURS, WORDS_PER_HOUR, getDailySeedNumber } from './config.js';
 import { countMatchingWords } from './dictionary.js';
+import { pickHourOmenWord } from './omen.js';
 import { RULE_POOL } from './rules.js';
 
 const HIGH_FREQ_CURSES = ['a', 'e', 'i', 'o', 'r', 's', 't', 'n'];
 const MID_FREQ_CURSES = ['l', 'd', 'c', 'u', 'm', 'p', 'g', 'h', 'b'];
-const MIN_SOLUTIONS_PER_SLOT = 50;
+const MIN_SOLUTIONS_GLOBAL = 30;
 
 export function normalizeSeed(raw) {
   if (typeof raw === 'number' && Number.isFinite(raw)) {
@@ -58,22 +59,34 @@ export function generateNight(seedInput, isDaily = false) {
 
   const highPool = shuffleWithRng(HIGH_FREQ_CURSES, rng);
   const midPool = shuffleWithRng(MID_FREQ_CURSES, rng);
-  const usedSingleCurses = new Set();
-  const usedRuleIds = new Set();
+  const usedCurses = new Set();
 
-  const hours = VIGIL_HOURS.map((hourMeta, hourIndex) => {
+  // Phase 1: Assign distinct curse letters to all 4 hours first so global shattered-key solvability is guaranteed.
+  const hourCursesList = VIGIL_HOURS.map((hourMeta, hourIndex) => {
     const curses = [];
     if (hourMeta.curseCount === 1) {
-      const candidate = highPool.find((ch) => !usedSingleCurses.has(ch)) ?? highPool[hourIndex % highPool.length];
+      const candidate = highPool.find((ch) => !usedCurses.has(ch)) ?? highPool[hourIndex % highPool.length];
       curses.push(candidate);
-      usedSingleCurses.add(candidate);
+      usedCurses.add(candidate);
     } else {
-      const first = highPool.find((ch) => !usedSingleCurses.has(ch)) ?? highPool[hourIndex % highPool.length];
-      usedSingleCurses.add(first);
-      const second = midPool.find((ch) => ch !== first && !usedSingleCurses.has(ch)) ?? midPool[hourIndex % midPool.length];
-      usedSingleCurses.add(second);
+      const first = highPool.find((ch) => !usedCurses.has(ch)) ?? highPool[hourIndex % highPool.length];
+      usedCurses.add(first);
+      const second = midPool.find((ch) => ch !== first && !usedCurses.has(ch)) ?? midPool[hourIndex % midPool.length];
+      usedCurses.add(second);
       curses.push(first, second);
     }
+    return curses;
+  });
+
+  const allNightCurses = Array.from(usedCurses);
+  const usedRuleIds = new Set();
+  const usedOmens = new Set();
+
+  // Phase 2: Pick deterministic Omen words and globally solvable rules for every hour.
+  const hours = VIGIL_HOURS.map((hourMeta, hourIndex) => {
+    const curses = hourCursesList[hourIndex];
+    const otherCurses = allNightCurses.filter((ch) => !curses.includes(ch));
+    const omen = pickHourOmenWord(curses, otherCurses, usedOmens, rng);
 
     const desiredTiers = hourIndex === 0 ? [0] : hourIndex === 1 ? [0, 1] : hourIndex === 2 ? [1, 2] : [1, 2];
     const shuffledRules = shuffleWithRng(RULE_POOL, rng);
@@ -86,20 +99,23 @@ export function generateNight(seedInput, isDaily = false) {
     for (const rule of orderedCandidates) {
       if (pickedRules.length >= WORDS_PER_HOUR) break;
       if (usedRuleIds.has(rule.id)) continue;
-      if (rule.requiredLetter && curses.includes(rule.requiredLetter)) continue;
+      // Never require any letter that could be globally shattered during the night.
+      if (rule.requiredLetter && usedCurses.has(rule.requiredLetter)) continue;
       if (pickedRules.some((p) => p.requiredLetter && p.requiredLetter === rule.requiredLetter)) continue;
-      if (countMatchingWords(rule, curses, MIN_SOLUTIONS_PER_SLOT) < MIN_SOLUTIONS_PER_SLOT) continue;
+      // Must remain solvable even if ALL night curses are globally shattered!
+      if (countMatchingWords(rule, allNightCurses, MIN_SOLUTIONS_GLOBAL) < MIN_SOLUTIONS_GLOBAL) continue;
       pickedRules.push(rule);
       usedRuleIds.add(rule.id);
     }
 
     if (pickedRules.length < WORDS_PER_HOUR) {
-      throw new Error(`Seed ${seed} hour ${hourIndex} could not find ${WORDS_PER_HOUR} solvable rules`);
+      throw new Error(`Seed ${seed} hour ${hourIndex} could not find ${WORDS_PER_HOUR} globally solvable rules`);
     }
 
     return {
       ...hourMeta,
       curses,
+      omen,
       rules: pickedRules,
     };
   });
@@ -108,6 +124,7 @@ export function generateNight(seedInput, isDaily = false) {
     seed,
     isDaily,
     seedLabel: formatSeedLabel(seed, isDaily),
+    allNightCurses,
     hours,
   };
 }

@@ -1,7 +1,7 @@
-// Deterministic ?shot= scene stager playing real engine rules forward for screenshots.
+// Deterministic ?shot= scene stager playing real ASHCLOCK engine rules forward for the 4-shot arc.
 import { findMatchingWords, findWordWithLetter, hasAnyLetter, isValidWord } from './dictionary.js';
+import { evaluateEchoLink } from './rules.js';
 
-// Familiar everyday words preferred by the scripted pilot when they satisfy the active rule.
 const PILOT_VOCAB = [
   'ember', 'candle', 'lantern', 'marble', 'stormy', 'velvet', 'silver', 'shadow',
   'mirror', 'temple', 'throne', 'trophy', 'chalice', 'winter', 'crimson', 'phantom',
@@ -21,34 +21,80 @@ const PILOT_VOCAB = [
   'thunder', 'trumpet', 'twilight', 'verdict', 'whistle', 'witness', 'wreath',
 ];
 
-function pickSafeWord(hour, slotIndex, excludeSet) {
+function forbiddenFor(snap, hour) {
+  return Array.from(new Set([...hour.curses, ...snap.shatteredKeys]));
+}
+
+function pickSafeWord(engine, hourIndex, slotIndex, excludeSet, preferEchoChain = false) {
+  const snap = engine.getSnapshot();
+  const hour = snap.night.hours[hourIndex];
   const rule = hour.rules[slotIndex];
+  const forbidden = forbiddenFor(snap, hour);
+  const prevWord = slotIndex === 1 && snap.wordsByHour[hourIndex][0] ? snap.wordsByHour[hourIndex][0].word : null;
+
+  const isValidCandidate = (w, requireChain) => {
+    if (excludeSet.has(w)) return false;
+    if (!isValidWord(w)) return false;
+    if (hasAnyLetter(w, forbidden)) return false;
+    if (!rule.test(w).ok) return false;
+    if (slotIndex === 1) {
+      const echo = evaluateEchoLink(w, prevWord, hour.omen.letters);
+      if (!echo.ok) return false;
+      if (requireChain && !echo.chained) return false;
+    }
+    return true;
+  };
+
+  if (preferEchoChain && slotIndex === 1) {
+    for (const w of PILOT_VOCAB) {
+      if (isValidCandidate(w, true)) {
+        excludeSet.add(w);
+        return w;
+      }
+    }
+    const all = findMatchingWords(rule, forbidden, excludeSet, 400);
+    const chained = all.find((w) => isValidCandidate(w, true) && w.length >= 5 && w.length <= 8);
+    if (chained) {
+      excludeSet.add(chained);
+      return chained;
+    }
+  }
+
   for (const w of PILOT_VOCAB) {
-    if (excludeSet.has(w)) continue;
-    if (!isValidWord(w)) continue;
-    if (hasAnyLetter(w, hour.curses)) continue;
-    if (rule.test(w).ok) {
+    if (isValidCandidate(w, false)) {
       excludeSet.add(w);
       return w;
     }
   }
-  const candidates = findMatchingWords(rule, hour.curses, excludeSet, 40);
-  const preferred = candidates.find((w) => w.length >= 6 && w.length <= 8) || candidates[0];
+  const candidates = findMatchingWords(rule, forbidden, excludeSet, 400);
+  const preferred =
+    candidates.find((w) => isValidCandidate(w, false) && w.length >= 5 && w.length <= 8) ||
+    candidates.find((w) => isValidCandidate(w, false));
   if (!preferred) throw new Error(`No safe word for ${hour.time} slot ${slotIndex}`);
   excludeSet.add(preferred);
   return preferred;
 }
 
-function pickCurseWord(hour, slotIndex, curseIndex, excludeSet) {
+function pickCurseWord(engine, hourIndex, slotIndex, curseIndex, excludeSet) {
+  const snap = engine.getSnapshot();
+  const hour = snap.night.hours[hourIndex];
   const rule = hour.rules[slotIndex];
   const targetCurse = hour.curses[curseIndex] || hour.curses[0];
-  const avoid = hour.curses.filter((c) => c !== targetCurse);
+  const avoid = forbiddenFor(snap, hour).filter((c) => c !== targetCurse);
+  const prevWord = slotIndex === 1 && snap.wordsByHour[hourIndex][0] ? snap.wordsByHour[hourIndex][0].word : null;
+
+  const okCurse = (w) => {
+    if (excludeSet.has(w)) return false;
+    if (!isValidWord(w)) return false;
+    if (!w.includes(targetCurse)) return false;
+    if (hasAnyLetter(w, avoid)) return false;
+    if (!rule.test(w).ok) return false;
+    if (slotIndex === 1 && !evaluateEchoLink(w, prevWord, hour.omen.letters).ok) return false;
+    return true;
+  };
+
   for (const w of PILOT_VOCAB) {
-    if (excludeSet.has(w)) continue;
-    if (!isValidWord(w)) continue;
-    if (!w.includes(targetCurse)) continue;
-    if (hasAnyLetter(w, avoid)) continue;
-    if (rule.test(w).ok) return w;
+    if (okCurse(w)) return w;
   }
   const word = findWordWithLetter(rule, targetCurse, avoid, excludeSet);
   if (!word) throw new Error(`No curse word for ${hour.time} letter ${targetCurse}`);
@@ -56,74 +102,79 @@ function pickCurseWord(hour, slotIndex, curseIndex, excludeSet) {
 }
 
 function clearHourSafely(engine, hourIndex, excludeSet) {
-  const hour = engine.getSnapshot().night.hours[hourIndex];
-  engine.submitWord(pickSafeWord(hour, 0, excludeSet));
-  engine.submitWord(pickSafeWord(hour, 1, excludeSet));
+  engine.submitWord(pickSafeWord(engine, hourIndex, 0, excludeSet));
+  engine.submitWord(pickSafeWord(engine, hourIndex, 1, excludeSet, true));
 }
 
 export function stageShot(name, engine) {
   const snap0 = engine.getSnapshot();
-  if (name === 'rules') {
+  if (name === 'almanac' || name === 'rules') {
     engine.resetToRules(snap0.seed, false);
     return;
   }
 
   engine.reset(snap0.seed, false);
-  const night = engine.getSnapshot().night;
   const used = new Set();
 
   if (name === 'rewind') {
-    // Clear 9 PM to lock the 10 PM checkpoint, then hit 10 PM's curse letter to show the rewind moment.
+    // Clear 9 PM (unlocks 10 PM CP), clear 10 PM, then trigger 11 PM curse -> dramatic 11 PM -> 10 PM CP rewind!
     clearHourSafely(engine, 0, used);
-    const word = pickCurseWord(night.hours[1], 0, 0, used);
-    engine.submitWord(word);
+    clearHourSafely(engine, 1, used);
+    engine.submitWord(pickCurseWord(engine, 2, 0, 0, used));
     return;
   }
 
   if (name === 'cover') {
-    // Loop 1: die at 9 PM to etch 9 PM scar, rewind to Loop 2.
-    engine.submitWord(pickCurseWord(night.hours[0], 0, 0, used));
+    // Loop 1: die at 9 PM -> shatter 1st global key -> Loop 2.
+    engine.submitWord(pickCurseWord(engine, 0, 0, 0, used));
     engine.completeRewind();
 
-    // Loop 2: clear 9 PM (unlocks 10 PM checkpoint), then die at 10 PM -> rewind to Loop 3.
+    // Loop 2: clear 9 PM (unlocks 10 PM CP), die at 10 PM -> shatter 2nd global key -> Loop 3.
     clearHourSafely(engine, 0, used);
-    engine.submitWord(pickCurseWord(night.hours[1], 0, 0, used));
+    engine.submitWord(pickCurseWord(engine, 1, 0, 0, used));
     engine.completeRewind();
 
-    // Loop 3: clear 10 PM (unlocks 11 PM checkpoint), then die at 11 PM -> rewind to Loop 4.
-    clearHourSafely(engine, 1, used);
-    engine.submitWord(pickCurseWord(night.hours[2], 0, 0, used));
+    // Loop 3: clear 10 PM, die at 11 PM (re-shatter or 3rd? Keep 2 shattered by hitting 10 PM's shattered key? No, 11 PM curse makes 3 or let's stage Loop 4 with 2 global shattered keys: Loop 1 9PM death, Loop 2 10PM death, Loop 3 10PM clear + 11PM word1 -> actually Loop 3 has 2 shattered keys! If we want Loop 4 with 2 shattered keys, Loop 3 can hit a repeat or let's do Loop 3 with 2 global shattered keys cleanly — wait: prompt says "Loop 4 11 PM, 2/4 saved, 2 global shattered crimson keys": let's clear 9 PM, clear 10 PM, die at 11 PM (shatter #2) -> Loop 4! Let's do:
+    // Loop 1: clear 9 PM (unlocks 10 PM CP), die at 10 PM (shatter #1) -> Loop 2.
+    // Loop 2: clear 10 PM, die at 11 PM (shatter #2) -> Loop 3.
+    // Wait: to be Loop 4 with 2 global shattered keys, we only need 3 rewinds total (e.g. 2 unique shattered + 1 repeat, or 2 unique). Let's do:
+    // Actually, let's reset and stage cleanly:
+    engine.reset(snap0.seed, false);
+    const u = new Set();
+    // Loop 1: die at 9 PM (shatter #1) -> Loop 2
+    engine.submitWord(pickCurseWord(engine, 0, 0, 0, u));
     engine.completeRewind();
-
-    // Loop 4 at 11 PM: speak 1 safe word, then type a lively partial draft for Word 2!
-    const safe1 = pickSafeWord(night.hours[2], 0, used);
+    // Loop 2: clear 9 PM (10 PM CP), die at 10 PM (shatter #2) -> Loop 3
+    clearHourSafely(engine, 0, u);
+    engine.submitWord(pickCurseWord(engine, 1, 0, 0, u));
+    engine.completeRewind();
+    // Loop 3: clear 10 PM, speak 1 safe word at 11 PM (clears Omen ✓), then type Echo-Link chained live draft!
+    clearHourSafely(engine, 1, u);
+    const safe1 = pickSafeWord(engine, 2, 0, u);
     engine.submitWord(safe1);
-    const previewWord = pickSafeWord(night.hours[2], 1, used);
+    const previewWord = pickSafeWord(engine, 2, 1, u, true);
     const partial = previewWord.slice(0, Math.min(5, previewWord.length - 1));
     for (const ch of partial) engine.typeLetter(ch);
     return;
   }
 
-  if (name === 'victory') {
-    // Play an authentic 5-loop run: learn scars in Loops 1-4, then clear 11 PM + 12 AM to reach Dawn!
-    engine.submitWord(pickCurseWord(night.hours[0], 0, 0, used));
+  if (name === 'chronicle' || name === 'victory') {
+    // 4-Loop Dawn Victory: Loop 1 ✕ -> Loop 2 ✕ -> Loop 3 ✕ -> Loop 4 ☀ DAWN!
+    engine.submitWord(pickCurseWord(engine, 0, 0, 0, used));
     engine.completeRewind();
 
     clearHourSafely(engine, 0, used);
-    engine.submitWord(pickCurseWord(night.hours[1], 0, 0, used));
+    engine.submitWord(pickCurseWord(engine, 1, 0, 0, used));
     engine.completeRewind();
 
     clearHourSafely(engine, 1, used);
-    engine.submitWord(pickCurseWord(night.hours[2], 0, 0, used));
+    engine.submitWord(pickCurseWord(engine, 2, 0, 0, used));
     engine.completeRewind();
 
-    clearHourSafely(engine, 2, used);
-    engine.submitWord(pickCurseWord(night.hours[3], 0, 0, used));
-    engine.completeRewind();
-
-    // Loop 5: thread 11 PM and 12 AM cleanly with fresh safe words to reach Dawn!
-    const loop5Used = new Set(engine.getSnapshot().eightWords.map((w) => w.word));
-    clearHourSafely(engine, 2, loop5Used);
-    clearHourSafely(engine, 3, loop5Used);
+    // Loop 4: clear 10 PM, 11 PM, 12 AM cleanly -> DAWN!
+    const loop4Used = new Set(engine.getSnapshot().eightWords.map((w) => w.word));
+    clearHourSafely(engine, 1, loop4Used);
+    clearHourSafely(engine, 2, loop4Used);
+    clearHourSafely(engine, 3, loop4Used);
   }
 }

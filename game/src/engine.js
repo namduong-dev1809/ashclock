@@ -1,6 +1,16 @@
-// Core ASHCLOCK state machine: time-loop rewind, persistent curse scars, checkpoints, and guest survival.
-import { MAX_MISTAKES_PER_HOUR, MAX_TRIES_PER_HOUR, MAX_WORD_LEN, MIN_WORD_LEN, WORDS_PER_HOUR, getDailySeedNumber } from './config.js';
+// Core ASHCLOCK state machine: time-loop rewind, global shattered keys, Hour Omen deduction, Echo Link, and Par grading.
+import {
+  MAX_MISTAKES_PER_HOUR,
+  MAX_TRIES_PER_HOUR,
+  MAX_WORD_LEN,
+  MIN_WORD_LEN,
+  PAR_LOOPS,
+  PAR_SHATTERED,
+  WORDS_PER_HOUR,
+  getDailySeedNumber,
+} from './config.js';
 import { hasAnyLetter, isValidWord } from './dictionary.js';
+import { evaluateEchoLink } from './rules.js';
 import { generateNight } from './seed.js';
 
 function emptyHoursArray(factory) {
@@ -29,10 +39,15 @@ export function createGameEngine(initialSeed = getDailySeedNumber(), isDaily = t
       guestsLost: [false, false, false, false],
       guestsSaved: [false, false, false, false],
       discoveredCurses: [],
+      shatteredKeys: [],
+      clearedOmenByHour: emptyHoursArray(() => []),
+      omenClearsCount: 0,
+      repeatShatteredHits: 0,
+      echoChainsCount: 0,
       lastFeedback: {
         kind: 'idle',
         title: 'SPEAK THE VOW',
-        detail: 'Type a valid word matching the current rule. Beware hidden curse letters.',
+        detail: 'Type a valid word matching the rule. Safe words clear Amber (?) Omen suspects to Sage (✓).',
         word: '',
         curseLetter: null,
       },
@@ -40,6 +55,7 @@ export function createGameEngine(initialSeed = getDailySeedNumber(), isDaily = t
       totalDeaths: 0,
       totalAttempts: 0,
       timelineLog: [],
+      loopHistory: [],
     };
   }
 
@@ -60,20 +76,43 @@ export function createGameEngine(initialSeed = getDailySeedNumber(), isDaily = t
     return set;
   }
 
+  function activeForbiddenLetters(hourIdx) {
+    const set = new Set(state.night.hours[hourIdx].curses);
+    for (const ch of state.shatteredKeys) set.add(ch);
+    return Array.from(set);
+  }
+
   function recordCurseDiscovery(letter, hourIdx, word) {
-    const exists = state.discoveredCurses.some((c) => c.letter === letter && c.hourIndex === hourIdx);
-    if (exists) return false;
+    const alreadyShattered = state.shatteredKeys.includes(letter);
+    if (!alreadyShattered) {
+      state.shatteredKeys.push(letter);
+      const hour = state.night.hours[hourIdx];
+      state.discoveredCurses.push({
+        letter,
+        hourIndex: hourIdx,
+        time: hour.time,
+        shortTime: hour.shortTime,
+        room: hour.room,
+        loop: state.loop,
+        word: word.toUpperCase(),
+      });
+      return true;
+    }
+    return false;
+  }
+
+  function clearOmenLettersFromSafeWord(hourIdx, word) {
     const hour = state.night.hours[hourIdx];
-    state.discoveredCurses.push({
-      letter,
-      hourIndex: hourIdx,
-      time: hour.time,
-      shortTime: hour.shortTime,
-      room: hour.room,
-      loop: state.loop,
-      word: word.toUpperCase(),
-    });
-    return true;
+    const cleared = state.clearedOmenByHour[hourIdx];
+    const newlyCleared = [];
+    for (const ch of hour.omen.letters) {
+      if (word.includes(ch) && !cleared.includes(ch) && !state.shatteredKeys.includes(ch)) {
+        cleared.push(ch);
+        newlyCleared.push(ch.toUpperCase());
+        state.omenClearsCount += 1;
+      }
+    }
+    return newlyCleared;
   }
 
   function recordMistake(hourIdx) {
@@ -91,6 +130,14 @@ export function createGameEngine(initialSeed = getDailySeedNumber(), isDaily = t
 
   function getHourCandlesLeft(hourIdx) {
     return Math.max(0, MAX_MISTAKES_PER_HOUR - state.mistakesByHour[hourIdx]);
+  }
+
+  function computeGrade(savedCount, avoidableShattered) {
+    if (savedCount < state.night.hours.length) return 'C';
+    if (state.loop <= PAR_LOOPS && avoidableShattered === 0) return 'S';
+    if (state.loop <= PAR_LOOPS + 1) return 'A';
+    if (state.loop <= PAR_LOOPS + 2) return 'B';
+    return 'C';
   }
 
   function startPlay() {
@@ -190,9 +237,32 @@ export function createGameEngine(initialSeed = getDailySeedNumber(), isDaily = t
       return { type: 'rule_missed', word: upper, reason: check.reason, guestJustLost };
     }
 
-    const curseHit = hasAnyLetter(raw, hour.curses);
+    // Slot-2 Echo Link check: must chain from Word 1's last letter OR test 1+ Omen letter.
+    let echoInfo = null;
+    if (state.wordSlot === 1) {
+      const prevEntry = state.wordsByHour[state.hourIndex][0];
+      echoInfo = evaluateEchoLink(raw, prevEntry ? prevEntry.word : null, hour.omen.letters);
+      if (!echoInfo.ok) {
+        const guestJustLost = recordMistake(state.hourIndex);
+        state.draft = '';
+        state.lastFeedback = {
+          kind: 'rule',
+          title: 'ECHO LINK MISSED',
+          detail: `"${upper}" — ${echoInfo.reason}.${guestJustLost ? ` ${hour.guest} was lost!` : ''}`,
+          word: upper,
+          curseLetter: null,
+        };
+        return { type: 'rule_missed', word: upper, reason: echoInfo.reason, guestJustLost };
+      }
+    }
+
+    // Global Shattered Keys + Current Hour Curse check.
+    const forbidden = activeForbiddenLetters(state.hourIndex);
+    const curseHit = hasAnyLetter(raw, forbidden);
     if (curseHit) {
+      const wasAlreadyShattered = state.shatteredKeys.includes(curseHit);
       const isNewScar = recordCurseDiscovery(curseHit, state.hourIndex, raw);
+      if (wasAlreadyShattered) state.repeatShatteredHits += 1;
       const guestJustLost = recordMistake(state.hourIndex);
       state.totalDeaths += 1;
       const targetHour = state.night.hours[state.checkpointHour];
@@ -200,8 +270,10 @@ export function createGameEngine(initialSeed = getDailySeedNumber(), isDaily = t
       state.draft = '';
       state.lastFeedback = {
         kind: 'cursed',
-        title: `CURSED: ${upperCurse}`,
-        detail: `"${upper}" broke the vow at ${hour.time}. Rewind to ${targetHour.time}.`,
+        title: `SHATTERED: ${upperCurse}`,
+        detail: wasAlreadyShattered
+          ? `"${upper}" struck already-shattered key ${upperCurse}. Rewind to ${targetHour.time}.`
+          : `"${upper}" broke the ${hour.time} vow. Key ${upperCurse} shattered globally — rewind to ${targetHour.time}.`,
         word: upper,
         curseLetter: upperCurse,
       };
@@ -216,6 +288,7 @@ export function createGameEngine(initialSeed = getDailySeedNumber(), isDaily = t
         targetRoom: targetHour.room,
         nextLoop: state.loop + 1,
         isNewScar,
+        wasAlreadyShattered,
         guestJustLost,
         lostGuestName: guestJustLost ? hour.guest : null,
       };
@@ -225,12 +298,28 @@ export function createGameEngine(initialSeed = getDailySeedNumber(), isDaily = t
         time: hour.time,
         word: upper,
         letter: upperCurse,
+        wasAlreadyShattered,
+      });
+      state.loopHistory.push({
+        loop: state.loop,
+        outcome: 'death',
+        hourIndex: state.hourIndex,
+        time: hour.time,
+        room: hour.room,
+        word: upper,
+        letter: upperCurse,
+        targetTime: targetHour.time,
+        avoidable: wasAlreadyShattered,
       });
       state.screen = 'rewind';
-      return { type: 'cursed', word: upper, letter: upperCurse, guestJustLost };
+      return { type: 'cursed', word: upper, letter: upperCurse, guestJustLost, wasAlreadyShattered };
     }
 
-    // Safe word accepted.
+    // Safe word accepted: clear overlapping Hour Omen letters to Sage ✓.
+    const newlyCleared = clearOmenLettersFromSafeWord(state.hourIndex, raw);
+    const echoChained = Boolean(echoInfo && echoInfo.chained);
+    if (echoChained) state.echoChainsCount += 1;
+
     state.wordsByHour[state.hourIndex].push({
       word: raw,
       upper,
@@ -240,6 +329,8 @@ export function createGameEngine(initialSeed = getDailySeedNumber(), isDaily = t
       time: hour.time,
       room: hour.room,
       guest: hour.guest,
+      echoChained,
+      clearedOmen: newlyCleared,
     });
     state.timelineLog.push({
       kind: 'safe',
@@ -247,11 +338,15 @@ export function createGameEngine(initialSeed = getDailySeedNumber(), isDaily = t
       time: hour.time,
       word: upper,
       ruleBadge: rule.badge,
+      echoChained,
+      clearedOmen: newlyCleared,
     });
     state.draft = '';
 
     const completedSlot = state.wordSlot;
     state.wordSlot += 1;
+
+    const omenSuffix = newlyCleared.length > 0 ? ` Cleared Omen: ${newlyCleared.join(', ')} ✓.` : '';
 
     if (state.wordSlot >= WORDS_PER_HOUR) {
       if (!state.guestsLost[state.hourIndex]) {
@@ -265,16 +360,27 @@ export function createGameEngine(initialSeed = getDailySeedNumber(), isDaily = t
       if (state.hourIndex === state.night.hours.length - 1) {
         const allAlive = state.guestsLost.every((lost) => !lost);
         state.screen = allAlive ? 'victory' : 'defeat';
+        state.loopHistory.push({
+          loop: state.loop,
+          outcome: allAlive ? 'dawn' : 'broken',
+          hourIndex: state.hourIndex,
+          time: 'DAWN',
+          room: hour.room,
+          word: upper,
+          letter: null,
+          targetTime: null,
+          avoidable: false,
+        });
         state.lastFeedback = {
           kind: 'safe',
           title: allAlive ? 'DAWN REACHED' : 'VIGIL INCOMPLETE',
           detail: allAlive
-            ? `"${upper}" sealed the Bell Tower. All 4 guests survived the night.`
+            ? `"${upper}" sealed the Bell Tower. All 4 guests survived.${omenSuffix}`
             : `"${upper}" cleared 12 AM, but ${state.guestsLost.filter(Boolean).length} guest(s) perished.`,
           word: upper,
           curseLetter: null,
         };
-        return { type: allAlive ? 'victory' : 'defeat', word: upper };
+        return { type: allAlive ? 'victory' : 'defeat', word: upper, newlyCleared };
       }
 
       const nextHour = state.night.hours[state.hourIndex + 1];
@@ -284,22 +390,22 @@ export function createGameEngine(initialSeed = getDailySeedNumber(), isDaily = t
         kind: unlockedCheckpoint ? 'checkpoint' : 'safe',
         title: unlockedCheckpoint ? `SAFE · CHECKPOINT ${nextHour.time}` : `SAFE · ${hour.time} CLEARED`,
         detail: unlockedCheckpoint
-          ? `"${upper}" saved ${hour.guest}. Time anchored at ${nextHour.time} (${nextHour.room}).`
-          : `"${upper}" saved ${hour.guest}. Entering ${nextHour.time} (${nextHour.room}).`,
+          ? `"${upper}" saved ${hour.guest}. Time anchored at ${nextHour.time}.${omenSuffix}`
+          : `"${upper}" saved ${hour.guest}. Entering ${nextHour.time}.${omenSuffix}`,
         word: upper,
         curseLetter: null,
       };
-      return { type: 'hour_cleared', word: upper, unlockedCheckpoint };
+      return { type: 'hour_cleared', word: upper, unlockedCheckpoint, newlyCleared };
     }
 
     state.lastFeedback = {
       kind: 'safe',
       title: 'SAFE',
-      detail: `"${upper}" held the vow (${completedSlot + 1}/${WORDS_PER_HOUR} at ${hour.time}). One word remains.`,
+      detail: `"${upper}" held (${completedSlot + 1}/${WORDS_PER_HOUR}).${omenSuffix} Chain from "${upper[upper.length - 1]}" or test an Omen letter.`,
       word: upper,
       curseLetter: null,
     };
-    return { type: 'safe', word: upper };
+    return { type: 'safe', word: upper, newlyCleared };
   }
 
   function completeRewind() {
@@ -317,8 +423,8 @@ export function createGameEngine(initialSeed = getDailySeedNumber(), isDaily = t
     state.screen = 'play';
     state.lastFeedback = {
       kind: 'checkpoint',
-      title: `LOOP ${state.loop} · ${info.targetTime}`,
-      detail: `Scar ${info.letter} (${info.diedTime}) etched in memory. Thread past it.`,
+      title: `LOOP ${state.loop} · ${info.targetTime} CP`,
+      detail: `Key ${info.letter} shattered globally. Thread past it using the Omen plaque.`,
       word: info.word,
       curseLetter: info.letter,
     };
@@ -342,12 +448,23 @@ export function createGameEngine(initialSeed = getDailySeedNumber(), isDaily = t
     const rule = currentRule();
     const savedCount = state.night.hours.reduce((acc, _h, idx) => acc + (state.guestsLost[idx] ? 0 : 1), 0);
     const eightWords = state.wordsByHour.flat();
+    const totalCandlesLeft = state.night.hours.reduce((acc, _h, idx) => acc + getHourCandlesLeft(idx), 0);
+    const avoidableShatteredKeys = state.repeatShatteredHits + Math.max(0, state.shatteredKeys.length - PAR_SHATTERED);
+    const grade = computeGrade(savedCount, avoidableShatteredKeys);
+    const slot1Word = state.wordsByHour[state.hourIndex][0] || null;
+
     return {
       ...state,
       currentHour: hour,
       currentRule: rule,
+      slot1Word,
       savedCount,
       eightWords,
+      totalCandlesLeft,
+      parLoops: PAR_LOOPS,
+      parShattered: PAR_SHATTERED,
+      avoidableShatteredKeys,
+      grade,
       maxTriesPerHour: MAX_TRIES_PER_HOUR,
       maxMistakesPerHour: MAX_MISTAKES_PER_HOUR,
       hourTriesUsed: state.night.hours.map((_h, idx) => getHourTriesUsed(idx)),

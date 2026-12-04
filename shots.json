@@ -1,6 +1,6 @@
 [
   { "name": "1-cover.jpg", "query": "?shot=cover&seed=1216" },
   { "name": "2-rewind.jpg", "query": "?shot=rewind&seed=1216" },
-  { "name": "3-rules.jpg", "query": "?shot=rules&seed=1216" },
-  { "name": "4-victory.jpg", "query": "?shot=victory&seed=1216" }
+  { "name": "3-almanac.jpg", "query": "?shot=almanac&seed=1216" },
+  { "name": "4-chronicle.jpg", "query": "?shot=chronicle&seed=1216" }
 ]
